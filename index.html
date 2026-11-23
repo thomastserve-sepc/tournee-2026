@@ -264,6 +264,8 @@ html,body{background:#F4F2F5}
 .tv-ro>div>span:not(.tv-kd){display:block;margin-top:2px}
 .tv-ro .tv-kd{margin-left:4px}
 .tv-dr .tv-seg{overflow-x:auto;scrollbar-width:none}.tv-dr .tv-seg button{white-space:nowrap}
+.tv-optb{display:block;width:100%;text-align:left;margin:0 0 10px;padding:10px 14px;border-radius:12px;border:1.5px dashed #C9A3B5;background:#FBF6F8;color:#6D2E46;font-size:13px;cursor:pointer}
+.tv-oli{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #F1EAEE}.tv-oli>span:first-child{flex:1;min-width:0}.tv-oli .tv-plus{width:30px;height:30px;font-size:16px;flex:none}.tv-oli .tv-tag{flex:none;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -848,6 +850,7 @@ function moveIn(d,id,dir){var a=[].concat(sch[d]||[]),i=a.indexOf(id),j=i+dir;if
 
 var drOpen=false,drTab='sug',OBJ_MOIS=38000;
 var REL_K='tv3_rel';var rel=ld(REL_K)||[];
+var ALT_K='tv3_alt';var alt=ld(ALT_K)||{};function saveAlt(){sv(ALT_K,alt)}
 function saveRel(){sv(REL_K,rel)}
 function potOf(c){var t=(parseFloat(c.ca_2025)||0)+(parseFloat(c.ca_2026)||0);return t>=2500?'A':t>=700?'B':'C'}
 function lastSeen(id){var vs=vStats(id),l=vs.log&&vs.log.length?vs.log.slice().sort(function(a,b){return a.d<b.d?1:-1})[0].d:null,v=vis[id];if(v&&v.visitDate&&v.status&&v.status!=='none'&&(!l||v.visitDate>l))l=v.visitDate;return l}
@@ -956,6 +959,7 @@ function renderDayPage(app,wk,cm,td){
     var sec=el('div','tv-day');sec.id='tvday'+dI;
     var dt=new Date(d+'T12:00');
     sec.appendChild(el('div','tv-dh','<div><b>'+WDAYS[dI]+' '+dt.getDate()+' '+MOIS[dt.getMonth()]+(d===td?' <span class="tv-tag t-r" style="display:inline">Aujourd’hui</span>':'')+'</b><span>'+(esc2(dayTowns(d,cm))||'Aucun salon prévu')+'</span></div><div class="tv-dk num"><b>'+done.length+'/'+ids.length+'</b> faits'+(dCA?' · <b>'+chf(dCA)+'</b>':'')+'</div>'));
+    var na=(alt[d]||[]).length;if(na){var ob=el('button','tv-optb','🔀 <b>'+na+' autre'+(na>1?'s':'')+' option'+(na>1?'s':'')+'</b> pour ce jour · Voir et choisir');ob.onclick=function(){dIx=dI;drTab='opt';drOpen=true;render()};sec.appendChild(ob)}
     var rd=(rdv[d]||[]).slice().sort(function(a,b){return(a.heure||'')<(b.heure||'')?-1:1});
     if(rd.length){var rr=el('div','tv-rdvs');rd.forEach(function(r){var b=el('button','tv-rdv','⭐ <b class="num">'+esc2(r.heure||r.h||'—')+'</b> '+esc2((r.salon||r.lieu||'').split('—')[0]));b.onclick=function(){modal={type:'rdv',date:d,day:WDAYS[dI]};render()};rr.appendChild(b)});sec.appendChild(rr)}
     var tl=el('div','tv-tl');
@@ -1188,14 +1192,15 @@ function renderDrawer(app,wk,cm,td){
   var dr=el('div','tv-dr');
   var d=wk[dIx]||wk[0];
   var dLbl=WDAYS[dIx]+' '+new Date(d+'T12:00').getDate();
-  var h=el('div','tv-dr-h','<b>'+({sug:'Suggestions · '+dLbl,cmd:'Prêts à recommander',rel:'Relances & remarques',tra:'Trajet · '+dLbl,rep:'Reprises produits'}[drTab]||'')+'</b>');
+  var h=el('div','tv-dr-h','<b>'+({opt:'Options · '+dLbl,sug:'Suggestions · '+dLbl,cmd:'Prêts à recommander',rel:'Relances & remarques',tra:'Trajet · '+dLbl,rep:'Reprises produits'}[drTab]||'')+'</b>');
   var x=el('button','tv-ic','✕');x.onclick=function(){drOpen=false;render()};h.appendChild(x);dr.appendChild(h);
   var seg=el('div','tv-seg');
-  [['sug','💡 Sugg.'],['cmd','🛒 Recomm.'],['tra','🗺 Trajet'],['rel','🔔 Relances'],['rep','↩ Repr.']].forEach(function(t){var b=el('button',drTab===t[0]?'on':'',t[1]);b.onclick=function(){drTab=t[0];render()};seg.appendChild(b)});
+  [['opt','🔀 Options'],['sug','💡 Sugg.'],['cmd','🛒 Recomm.'],['tra','🗺 Trajet'],['rel','🔔 Relances'],['rep','↩ Repr.']].forEach(function(t){var b=el('button',drTab===t[0]?'on':'',t[1]);b.onclick=function(){drTab=t[0];render()};seg.appendChild(b)});
   dr.appendChild(seg);
   var bd=el('div','tv-dr-b');
   if(drTab==='tra'){renderTrajet(bd,d,cm,td)}
   else if(drTab==='cmd'){renderReorder(bd,d,cm,td,wk)}
+  else if(drTab==='opt'){renderOptions(bd,d,cm,td)}
   else if(drTab==='rep'){renderReprises(bd,d,cm,td)}
   else if(drTab==='sug'){
     var inWk={};wk.forEach(function(dd){(sch[dd]||[]).forEach(function(k){inWk[k]=1})});
@@ -2178,6 +2183,33 @@ function printWeek(){var wk=getWk(),cm=cMap(),wCA2=totalCA(function(d){return wk
 function printClients(){var ac=actC().sort(function(a,b){return(a.ort||'').localeCompare(b.ort||'')});var html='<h2 style="margin-bottom:16px">Clients ('+ac.length+')</h2><table style="width:100%;border-collapse:collapse;font-size:11px"><tr style="background:#6D2E46;color:#fff"><th style="padding:6px">Salon</th><th>Ville</th><th>Tél</th><th>Statut</th><th>CHF</th><th>📖</th></tr>';ac.forEach(function(c,i){var v=vis[c.kd_nr]||{},a=parseFloat(v.amount)||0,st=v.status||'',ico={visited:'✓',revisit:'⟳',absent:'~',closed:'✕',callback:'↩',patron:'👤'}[st]||'○';html+='<tr style="background:'+(i%2?'#f8fafc':'#fff')+'"><td style="padding:5px 6px;font-weight:600">'+sal(c)+'</td><td style="padding:5px 6px">'+c.ort+'</td><td style="padding:5px 6px">'+c.tel+'</td><td style="padding:5px 6px">'+ico+'</td><td style="padding:5px 6px;text-align:right;color:#16a34a;font-weight:600">'+(a>0?a.toLocaleString('fr-CH'):'')+'</td><td style="padding:5px 6px;text-align:center">'+(book[c.kd_nr]?'📖':'')+'</td></tr>'});html+='</table>';showPrintOv('Clients',html)}
 function printCA(){var cmds=Object.entries(vis).filter(function(e){return e[1].status==='visited'&&parseFloat(e[1].amount)>0}).sort(function(a,b){return(b[1].visitDate||'').localeCompare(a[1].visitDate||'')});var cm2=cMap(),tot2=0;var html='<h2 style="margin-bottom:16px">Rapport CA</h2><table style="width:100%;border-collapse:collapse;font-size:11px"><tr style="background:#16a34a;color:#fff"><th style="padding:6px">Date</th><th>Salon</th><th>Ville</th><th>Produits</th><th>CHF</th></tr>';cmds.forEach(function(e,i){var c2=cm2[e[0]],v2=e[1],a2=parseFloat(v2.amount)||0;tot2+=a2;html+='<tr style="background:'+(i%2?'#f0fdf4':'#fff')+'"><td style="padding:5px 6px">'+fmtL(v2.visitDate)+'</td><td style="padding:5px 6px;font-weight:600">'+(c2?sal(c2):e[0])+'</td><td style="padding:5px 6px">'+(c2?c2.ort:'')+'</td><td style="padding:5px 6px">'+(v2.products||'')+'</td><td style="padding:5px 6px;text-align:right;font-weight:600;color:#16a34a">'+a2.toLocaleString('fr-CH')+'</td></tr>'});html+='<tr style="font-weight:700;border-top:2px solid #e2e8f0"><td colspan="4" style="padding:8px">TOTAL</td><td style="padding:8px;text-align:right;color:#16a34a;font-size:14px">'+tot2.toLocaleString('fr-CH')+' CHF</td></tr></table>';showPrintOv('CA',html)}
 
+// ══ OPTIONS DE TOURNÉE (variantes au choix pour un jour) ══
+function optCA(ids,cm){return ids.reduce(function(s,id){var c=cm[id]||{};return s+(parseFloat(c.ca_2025)||0)+(parseFloat(c.ca_2026)||0)},0)}
+function optTowns(ids,cm){var o=[];ids.forEach(function(id){var t=((cm[id]||{}).ort||'').trim();if(t&&o.indexOf(t)<0)o.push(t)});return o.slice(0,5).join(' · ')}
+function renderOptions(bd,d,cm,td){
+  var A=alt[d]||[],cur=sch[d]||[];
+  bd.appendChild(el('div','tv-lbl','Plan actuel'));
+  var bx=el('div','tv-box');bx.style.padding='12px';
+  bx.appendChild(el('div','','<b style="font-size:14px">'+esc2(optTowns(cur,cm)||'Aucun salon')+'</b><div style="font-size:12px;color:#7A7382;margin-top:3px">'+cur.length+' visites · CA annuel des salons '+chf(optCA(cur,cm))+'</div>'));
+  bd.appendChild(bx);
+  if(!A.length){bd.appendChild(el('div','tv-sg','<span>Pas d\'autre option pour ce jour.</span>'));return}
+  A.forEach(function(o,i){
+    bd.appendChild(el('div','tv-lbl','Option '+String.fromCharCode(66+i)+(o.t?' · '+esc2(o.t):'')));
+    var b=el('div','tv-box');b.style.padding='12px';
+    b.appendChild(el('div','','<b style="font-size:14px">'+esc2(optTowns(o.ids,cm))+'</b><div style="font-size:12px;color:#7A7382;margin:3px 0 8px">'+o.ids.length+' visites · CA annuel des salons '+chf(optCA(o.ids,cm))+'</div>'));
+    var ol=el('div','');ol.style.cssText='margin:0 0 10px;font-size:13px;line-height:1.35';
+    var R={};(rdv[d]||[]).forEach(function(r){R[r.kd_nr]=r.heure||r.h||''});
+    o.ids.forEach(function(id,n){var c=cm[id]||{salon:id,ort:''};var li=el('div','tv-oli','<span><b class="num" style="color:#9A93A1">'+(n+1)+'.</b> '+(R[id]?'<b>'+esc2(R[id])+' RDV</b> ':'')+esc2(sal(c))+' <span style="color:#7A7382">· '+esc2(c.ort||'')+'</span></span>');
+      if(cur.indexOf(id)>=0)li.appendChild(el('span','tv-tag t-cmd','✓ dans ton plan'));
+      else{var p=el('button','tv-plus','＋');p.title='Ajouter à ma journée';p.onclick=function(){sch[d]=(sch[d]||[]).concat([id]);persist();showToast('Ajouté : '+sal(c));render()};li.appendChild(p)}
+      ol.appendChild(li)});
+    b.appendChild(el('div','','<div style="font-size:11.5px;color:#7A7382;margin:-4px 0 8px">＋ ajoute un seul salon à ta journée · le bouton ci-dessous remplace toute la journée</div>'));b.appendChild(ol);
+    var u=el('button','tv-save','✓ Choisir toute cette option');u.style.width='100%';
+    u.onclick=function(){if(!confirm('Remplacer le plan de ce jour par cette option ? Le plan actuel restera disponible comme option.'))return;
+      var prev=sch[d]||[];A.splice(i,1);if(prev.length)A.unshift({t:'Plan précédent',ids:prev});alt[d]=A;sch[d]=o.ids.slice();persist();saveAlt();showToast('✓ Option choisie');render()};
+    b.appendChild(u);bd.appendChild(b)});
+}
+
 // ══ LECTURE DES RAPPORTS (lecture seule : rien n'est jamais écrit dans les rapports) ══
 var RX_K='tv3_rxmap',RXS_K='tv3_rxseen',RX_FROM='2026-11-16';var rxmap=ld(RX_K)||{},rxseen=ld(RXS_K)||{},rxPend=ld('tv3_rxpend')||[],rxLast=ld('tv3_rxlast')||null,rxBusy=false,rxCrm=null;
 var RX_STOP={coiffure:1,coiffeur:1,coiffeuse:1,salon:1,de:1,la:1,le:1,les:1,by:1,sarl:1,barbier:1,hair:1,du:1,et:1,co:1,studio:1,beauty:1,barber:1,styling:1,sa:1,mixte:1,chez:1,atelier:1,institut:1,espace:1};
@@ -2290,7 +2322,7 @@ function renderReorder(bd,d,cm,td,wk){
 // ══ SYNCHRO MULTI-APPAREILS (Firebase, collection séparée tournee/ — ne touche pas aux rapports) ══
 var SY_FB='https://firestore.googleapis.com/v1/projects/crm-2026-salons/databases/(default)/documents/tournee/';
 var svRaw=sv;
-var SY_COLS={vis:SK,sch:SCK,extra:EK,hist:HK,book:BK,rdv:RK,cf:CFK,vlog:VHK,rel:REL_K,rxmap:RX_K,rxseen:RXS_K};
+var SY_COLS={vis:SK,sch:SCK,extra:EK,hist:HK,book:BK,rdv:RK,cf:CFK,vlog:VHK,rel:REL_K,rxmap:RX_K,rxseen:RXS_K,alt:ALT_K};
 var SY_BYK={};Object.keys(SY_COLS).forEach(function(c){SY_BYK[SY_COLS[c]]=c});
 var syST=ld('tv3_syst')||{},syPend=ld('tv3_sypend')||{},syJoined=!!ld('tv3_syok'),syBusy=false,syAgain=false,syTimer=null,syLast=ld('tv3_sylast')||null,syErr=false;
 function syHash(o){var s=JSON.stringify(o===undefined?null:o),h=0;for(var i=0;i<s.length;i++){h=(h*31+s.charCodeAt(i))|0}return h+':'+s.length}
@@ -2304,8 +2336,8 @@ function syUnkeyed(col,o){
   if(col==='extra')return Object.keys(o).map(function(k){return o[k]});
   if(col==='rel')return Object.keys(o).map(function(k){return o[k]}).sort(function(a,b){return String(a.id)<String(b.id)?1:-1});
   return o}
-function syGet(col){return{vis:vis,sch:sch,extra:extra,hist:hist,book:book,rdv:rdv,cf:cf,vlog:vlog,rel:rel,rxmap:rxmap,rxseen:rxseen}[col]}
-function sySet(col,v){reoCache=null;if(col==='vis')vis=v;else if(col==='sch')sch=v;else if(col==='extra')extra=v;else if(col==='hist')hist=v;else if(col==='book')book=v;else if(col==='rdv')rdv=v;else if(col==='cf')cf=v;else if(col==='vlog')vlog=v;else if(col==='rel')rel=v;else if(col==='rxmap')rxmap=v;else if(col==='rxseen')rxseen=v;svRaw(SY_COLS[col],v)}
+function syGet(col){return{vis:vis,sch:sch,extra:extra,hist:hist,book:book,rdv:rdv,cf:cf,vlog:vlog,rel:rel,rxmap:rxmap,rxseen:rxseen,alt:alt}[col]}
+function sySet(col,v){reoCache=null;if(col==='vis')vis=v;else if(col==='sch')sch=v;else if(col==='extra')extra=v;else if(col==='hist')hist=v;else if(col==='book')book=v;else if(col==='rdv')rdv=v;else if(col==='cf')cf=v;else if(col==='vlog')vlog=v;else if(col==='rel')rel=v;else if(col==='rxmap')rxmap=v;else if(col==='rxseen')rxseen=v;else if(col==='alt')alt=v;svRaw(SY_COLS[col],v)}
 function sySaveST(){svRaw('tv3_syst',syST);svRaw('tv3_sypend',syPend)}
 // Première fois : on note l'état actuel sans le considérer comme « modifié »
 if(!syST._v){Object.keys(SY_COLS).forEach(function(c){var o=syKeyed(c,syGet(c)),st={};Object.keys(o).forEach(function(k){st[k]=[0,syHash(o[k])]});syST[c]=st});syST._v=1;sySaveST()}
