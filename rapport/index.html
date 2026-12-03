@@ -164,6 +164,7 @@ textarea{min-height:76px;resize:vertical}
       <button id="tabRep" aria-pressed="true" onclick="setView('rep')">Semaine</button>
       <button id="tabMon" aria-pressed="false" onclick="setView('mon')">Mois</button>
       <button id="tabCli" aria-pressed="false" onclick="setView('cli')">Clients</button>
+      <button id="tabSea" aria-pressed="false" onclick="setView('sea')" aria-label="Recherche">🔍</button>
     </div>
     <div class="week" id="weekNav">
       <button class="icon" id="prevW" aria-label="Semaine précédente" onclick="shiftWeek(-7)">‹</button>
@@ -450,7 +451,7 @@ async function shiftWeek(n){
   const d=dateOf(n); S.start=iso(d); S.week=null; render();
   S.week=(await load(wkKey()))||blankWeek(); render();
 }
-function setView(v){if(v==='mon'&&S.week)S.ym=ymOf(dateOf(S.day));S.view=v;render();window.scrollTo({top:0})}
+function setView(v){if(v==='mon'&&S.week)S.ym=ymOf(dateOf(S.day));if(v==='sea')seaWeeks=null;S.view=v;render();window.scrollTo({top:0})}
 
 /* ---------- stats ---------- */
 function dayStats(d){
@@ -465,13 +466,15 @@ function render(){
   document.getElementById('tabRep').setAttribute('aria-pressed',S.view==='rep');
   document.getElementById('tabCli').setAttribute('aria-pressed',S.view==='cli');
   document.getElementById('tabMon').setAttribute('aria-pressed',S.view==='mon');
+  document.getElementById('tabSea').setAttribute('aria-pressed',S.view==='sea');
   document.getElementById('weekNav').hidden=S.view!=='rep';
   document.getElementById('segWrap').hidden=S.view!=='rep';
-  document.getElementById('fab').hidden=S.view==='cli';
+  document.getElementById('fab').hidden=S.view==='cli'||S.view==='sea';
   const a=dateOf(0), e=dateOf(4);
   document.getElementById('weekLbl').textContent=a.getDate()+' – '+e.getDate()+' '+e.toLocaleDateString('fr-CH',{month:'short'});
   const main=document.getElementById('main');
   if(S.view==='cli'){main.innerHTML=renderClients();return}
+  if(S.view==='sea'){renderSearch();return}
   if(S.view==='mon'){renderMonth();return}
   const seg=document.getElementById('seg');
   seg.innerHTML=DAYN.map((n,i)=>{const c=S.week?S.week.days[i].visits.length:0;
@@ -488,7 +491,7 @@ function render(){
   }
   d.visits.forEach((v,k)=>{
     h+='<button class="visit" id="v_'+v.id+'" onclick="openVisit(\''+v.id+'\')"><span class="t">'+(k+1)+'</span>'+
-      '<span style="min-width:0"><div class="n">'+esc(v.name||'Sans nom')+'</div><div class="meta">'+esc([v.time,v.city,v.brands,v.next].filter(Boolean).join(' · '))+'</div></span>'+
+      '<span style="min-width:0"><div class="n">'+esc(v.name||'Sans nom')+'</div><div class="meta">'+esc([v.num?'N° '+v.num:'',v.time,v.city,v.brands,v.next].filter(Boolean).join(' · '))+'</div></span>'+
       '<span class="r">'+(v.type?'<span class="chip '+v.type+'">'+v.type+'</span>':'')+'<span class="amt">'+(num(v.amount)?chf(num(v.amount)):(v.cmd?v.cmd:''))+'</span></span></button>';
   });
   h+='<button class="add" id="addV" onclick="openVisit()">+ Ajouter une visite</button></div>';
@@ -516,7 +519,7 @@ function openVisit(id){
   const d=S.week.days[S.day];
   const ex=id?d.visits.find(v=>v.id===id):null;
   const now=new Date();
-  V=ex?JSON.parse(JSON.stringify(ex)):{id:uidGen(),time:'',city:'',name:'',type:'',cmd:'',amount:'',promo:'',pot:'',next:'',obs:'',brands:'',staff:'',closed:'',clientId:'',abs:[]};
+  V=ex?JSON.parse(JSON.stringify(ex)):{id:uidGen(),time:'',city:'',name:'',type:'',cmd:'',amount:'',promo:'',pot:'',next:'',obs:'',brands:'',staff:'',closed:'',clientId:'',num:'',abs:[]};
   V._new=!ex; V._del=false;
   drawSheet();
   if(!ex) setTimeout(()=>{const n=document.getElementById('vName');n&&n.focus()},60);
@@ -532,6 +535,7 @@ function drawSheet(){
   '<div class="three"><label class="f"><span>Salon</span><input type="search" id="vName" autocomplete="off" value="'+esc(V.name)+'" oninput="typeName(this.value)" placeholder="Chercher ou saisir…"></label>'+
   '<label class="f"><span>Localité</span><input type="text" id="vCity" value="'+esc(V.city)+'" oninput="V.city=this.value"></label>'+
   '<label class="f"><span>Heure (facultatif)</span><input type="time" id="vTime" value="'+esc(V.time)+'" oninput="V.time=this.value"></label></div>'+
+  '<label class="f"><span>N° client</span><input type="search" id="vNum" inputmode="numeric" autocomplete="off" value="'+esc(V.num||'')+'" oninput="typeNum(this.value)" placeholder="Taper le numéro pour retrouver le salon…"></label>'+
   '<div id="sugg"></div>'+
   '<div><p class="label">Type</p>'+chipRow('type',['CL','P','NCL'],'type')+'</div>'+
   '<div class="two"><div><p class="label">Commande</p>'+chipRow('cmd',[['','Non'],'Oui','Tél.'])+'</div>'+
@@ -556,12 +560,20 @@ function typeName(q){
   V.name=q; V.clientId='';
   const box=document.getElementById('sugg'); const n=norm(q);
   if(n.length<2){box.innerHTML='';return}
-  const hits=S.clients.filter(c=>norm(c.name).includes(n)||norm(c.city).includes(n)).slice(0,6);
-  box.innerHTML=hits.length?'<div class="sugg">'+hits.map(c=>'<button type="button" onclick="useClient(\''+c.id+'\')"><span>'+esc(c.name)+'</span><small>'+esc(c.city||'')+'</small></button>').join('')+'</div>':'<p class="hint">Nouveau salon : il sera ajouté à tes clients.</p>';
+  const hits=S.clients.filter(c=>norm(c.name).includes(n)||norm(c.city).includes(n)||String(cNum(c)).startsWith(q.trim())).slice(0,6);
+  box.innerHTML=hits.length?suggHtml(hits):'<p class="hint">Nouveau salon : il sera ajouté à tes clients.</p>';
+}
+function cNum(c){if(!c)return'';if(c.num)return String(c.num).trim();const m=String(c.crmId||'').match(/^c_(P?\d{4,6})$/);return m?m[1]:''}
+function suggHtml(hits){return '<div class="sugg">'+hits.map(c=>'<button type="button" onclick="useClient(\''+c.id+'\')"><span>'+esc(c.name)+(cNum(c)?' <small style="color:var(--muted)">· N° '+esc(cNum(c))+'</small>':'')+'</span><small>'+esc(c.city||'')+'</small></button>').join('')+'</div>'}
+function typeNum(q){
+  V.num=q.trim(); const box=document.getElementById('sugg'); const t=q.trim();
+  if(t.length<2){box.innerHTML='';return}
+  const hits=S.clients.filter(c=>cNum(c).toUpperCase().startsWith(t.toUpperCase())).slice(0,6);
+  box.innerHTML=hits.length?suggHtml(hits):'<p class="hint">Aucun salon avec ce numéro : il sera enregistré sur la fiche.</p>';
 }
 function useClient(id){
   const c=S.clients.find(x=>x.id===id); if(!c)return;
-  Object.assign(V,{clientId:c.id,name:c.name,city:c.city||V.city,brands:c.brands||'',staff:c.staff||'',closed:c.closed||'',pot:c.pot||V.pot,abs:(c.abs||[]).slice()});
+  Object.assign(V,{clientId:c.id,num:cNum(c),name:c.name,city:c.city||V.city,brands:c.brands||'',staff:c.staff||'',closed:c.closed||'',pot:c.pot||V.pot,abs:(c.abs||[]).slice()});
   if(!V.type) V.type='CL';
   drawSheet();
 }
@@ -571,6 +583,7 @@ function saveVisit(){
   // client fiche upsert
   let c=S.clients.find(x=>x.id===V.clientId)||S.clients.find(x=>norm(x.name)===norm(V.name)&&norm(x.city)===norm(V.city));
   if(!c){c={id:uidGen(),name:V.name.trim(),city:V.city.trim()};S.clients.push(c)}
+  if((V.num||'').trim())c.num=V.num.trim(); else if(cNum(c))clean.num=cNum(c);
   Object.assign(c,{city:V.city||c.city,brands:V.brands,staff:V.staff,closed:V.closed,pot:V.pot,abs:(V.abs||[]).slice(),last:iso(dateOf(S.day))});
   clean.clientId=c.id;
   const i=d.visits.findIndex(x=>x.id===V.id); if(i>=0)d.visits[i]=clean; else d.visits.push(clean);
@@ -592,13 +605,53 @@ function loadExample(){
   render(); toast('Exemple chargé : supprime ces visites quand tu veux');
 }
 
+
+/* ---------- recherche dans tous les rapports ---------- */
+let seaQ='',seaWeeks=null,seaLoading=false;
+const SEA_FROM='2026-06-01';
+async function seaLoad(){if(seaWeeks||seaLoading)return;seaLoading=true;
+  const keys=[];const d=new Date(SEA_FROM+'T12:00');d.setDate(d.getDate()-((d.getDay()+6)%7));const end=new Date();
+  while(d<=end){keys.push(iso(d));d.setDate(d.getDate()+7)}
+  const out=[];for(let i=0;i<keys.length;i+=6){const part=await Promise.all(keys.slice(i,i+6).map(k=>(S.week&&S.week.start===k)?Promise.resolve(S.week):load('w'+k).catch(()=>null)));
+    part.forEach((w,j)=>{if(w&&w.days)out.push({start:keys[i+j],week:w})})}
+  seaWeeks=out;seaLoading=false;if(S.view==='sea')seaDraw()}
+function renderSearch(){
+  const main=document.getElementById('main');
+  main.innerHTML='<h1 class="day">Recherche</h1><p class="sum">Retrouve une visite dans tous tes rapports : nom du salon, N° client, ville, marque, observation…</p>'+
+    '<input type="search" id="seaQ" placeholder="Ex. Akimbo, 13249, Sierre, swissliss…" value="'+esc(seaQ)+'" oninput="seaQ=this.value;seaDraw()">'+
+    '<div id="seaRes" style="margin-top:10px"></div>';
+  seaDraw();if(!seaWeeks)seaLoad();
+  setTimeout(()=>{const i=document.getElementById('seaQ');if(i&&!seaQ)i.focus()},50);
+}
+function seaDraw(){
+  const box=document.getElementById('seaRes');if(!box)return;
+  if(!seaWeeks){box.innerHTML='<p class="hint">Chargement des rapports…</p>';return}
+  const q=seaQ.trim(),n=norm(q);
+  if(n.length<2){const nv=seaWeeks.reduce((a,x)=>a+x.week.days.reduce((b,dd)=>b+(dd.visits||[]).length,0),0);box.innerHTML='<p class="hint">'+nv+' visites dans '+seaWeeks.length+' semaines de rapports. Tape au moins 2 lettres ou chiffres.</p>';return}
+  const byId={};S.clients.forEach(c=>byId[c.id]=c);
+  const hits=[];
+  seaWeeks.forEach(({start,week})=>week.days.forEach((dd,i)=>(dd.visits||[]).forEach(v=>{
+    const num=v.num||cNum(byId[v.clientId]);
+    const hay=norm([v.name,v.city,num,v.brands,v.promo,v.obs,v.next].join(' '));
+    if(hay.includes(n))hits.push({start,i,date:addDaysIso(start,i),v,num})})));
+  hits.sort((a,b)=>a.date<b.date?1:-1);
+  if(!hits.length){box.innerHTML='<div class="empty"><b>Aucune visite trouvée</b></div>';return}
+  const tot=hits.reduce((a,x)=>a+num(x.v.amount),0);
+  box.innerHTML='<p class="sum"><b>'+hits.length+'</b> visite'+(hits.length>1?'s':'')+(tot?' · <b>'+chf(tot)+'</b>':'')+'</p><div class="list">'+hits.slice(0,150).map(x=>{const v=x.v;
+    return '<button class="visit" onclick="seaGo(\''+x.start+'\','+x.i+')"><span class="t" style="width:auto;padding:0 8px;font-size:12px">'+esc(frDate(x.date).slice(0,5))+'</span>'+
+    '<span style="min-width:0"><div class="n">'+esc(v.name||'Sans nom')+'</div><div class="meta">'+esc([x.num?'N° '+x.num:'',v.city,v.next,v.promo,v.obs].filter(Boolean).join(' · '))+'</div></span>'+
+    '<span class="r">'+(v.type?'<span class="chip '+v.type+'">'+v.type+'</span>':'')+'<span class="amt">'+(num(v.amount)?chf(num(v.amount)):(v.cmd||''))+'</span></span></button>'}).join('')+'</div>'+
+    (hits.length>150?'<p class="hint">+ '+(hits.length-150)+' autres : affine la recherche.</p>':'');
+}
+async function seaGo(start,i){S.start=start;S.day=i;S.week=null;S.view='rep';render();window.scrollTo({top:0});S.week=(await load(wkKey()))||blankWeek();render()}
+
 /* ---------- clients view ---------- */
 let cliQ='';
 function renderClients(){
   const n=norm(cliQ);
-  const list=S.clients.filter(c=>!n||norm(c.name+' '+c.city+' '+(c.brands||'')).includes(n)).sort((a,b)=>(a.name||'').localeCompare(b.name||''));
+  const list=S.clients.filter(c=>!n||norm(c.name+' '+c.city+' '+(c.brands||'')+' '+cNum(c)).includes(n)).sort((a,b)=>(a.name||'').localeCompare(b.name||''));
   let h='<h1 class="day">Mes clients</h1><p class="sum"><b>'+S.clients.length+'</b> salon'+(S.clients.length>1?'s':'')+' · complétés automatiquement à chaque visite</p>';
-  h+='<input type="search" id="cliQ" placeholder="Chercher un salon, une ville, une marque…" value="'+esc(cliQ)+'" oninput="cliQ=this.value;document.getElementById(\'cliList\').innerHTML=clientRows()">';
+  h+='<input type="search" id="cliQ" placeholder="Chercher un salon, un N° client, une ville, une marque…" value="'+esc(cliQ)+'" oninput="cliQ=this.value;document.getElementById(\'cliList\').innerHTML=clientRows()">';
   h+='<div class="list" id="cliList" style="margin-top:10px">'+clientRows()+'</div>';
   if(FB_ON) h+='<section class="block"><p class="label">Depuis mon CRM</p><div class="card stack"><p class="hint" style="margin:0">Reprend tous les salons de ton CRM (nom, ville, téléphone, secteur). Les marques, employés et fermeture déjà saisis sont conservés.</p><div class="row"><button class="btn pri" id="crmBtn" onclick="importCrm(this)">Importer mes clients du CRM</button></div></div></section>';
   h+='<section class="block"><p class="label">Anciens rapports</p><div class="card stack"><p class="hint" style="margin:0">Ajoute d\'anciennes journées à partir du fichier préparé par Claude. Rien n\'est effacé.</p><div class="row"><button class="btn pri" id="oldBtn" onclick="pickOldReports()">Importer des anciens rapports…</button></div><input type="file" id="oldFile" accept=".json,application/json" hidden onchange="onOldFile(this)"></div></section>';
@@ -612,9 +665,9 @@ function renderClients(){
 }
 function clientRows(){
   const n=norm(cliQ);
-  const list=S.clients.filter(c=>!n||norm(c.name+' '+c.city+' '+(c.brands||'')).includes(n)).sort((a,b)=>(a.name||'').localeCompare(b.name||''));
+  const list=S.clients.filter(c=>!n||norm(c.name+' '+c.city+' '+(c.brands||'')+' '+cNum(c)).includes(n)).sort((a,b)=>(a.name||'').localeCompare(b.name||''));
   if(!list.length) return '<div class="empty"><b>'+(S.clients.length?'Aucun résultat':'Pas encore de clients')+'</b>'+(S.clients.length?'':'Ils s\'ajoutent tout seuls quand tu enregistres une visite, ou importe ta liste Excel plus bas.')+'</div>';
-  return list.slice(0,200).map(c=>'<div class="client"><span style="min-width:0"><b>'+esc(c.name)+'</b><div class="meta">'+esc([c.city,c.brands,c.staff?c.staff+' empl.':'',c.closed?'fermé '+c.closed:'',absText(c.abs)?'patron absent : '+absText(c.abs):''].filter(Boolean).join(' · '))+'</div></span>'+
+  return list.slice(0,200).map(c=>'<div class="client"><span style="min-width:0"><b>'+esc(c.name)+'</b><div class="meta">'+esc([cNum(c)?'N° '+cNum(c):'',c.city,c.brands,c.staff?c.staff+' empl.':'',c.closed?'fermé '+c.closed:'',absText(c.abs)?'patron absent : '+absText(c.abs):''].filter(Boolean).join(' · '))+'</div></span>'+
     (c.pot?'<span class="chip '+(c.pot==='A'?'CL':c.pot==='B'?'P':'NCL')+'">'+esc(c.pot)+'</span>':'<span></span>')+'</div>').join('')+(list.length>200?'<p class="hint">+ '+(list.length-200)+' autres : affine la recherche.</p>':'');
 }
 function importPaste(){
