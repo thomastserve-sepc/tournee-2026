@@ -405,6 +405,7 @@ function logVisit(kd){
   if(!v.status||v.status==='none'){
     // statut retire : on supprime l'entree du jour concerne
     if(v.visitDate&&vlog[kd]){vlog[kd]=vlog[kd].filter(function(x){return x.d!==v.visitDate});if(!vlog[kd].length)delete vlog[kd]}
+    rxOutQ(kd,v.visitDate);
     return;
   }
   var d=v.visitDate||tod();
@@ -413,7 +414,33 @@ function logVisit(kd){
   var rec={d:d,s:v.status,a:parseFloat(v.amount)||0,p:v.products||'',n:v.note||'',r:v.reason||''};
   if(e)Object.assign(e,rec);else vlog[kd].push(rec);
   vlog[kd].sort(function(a,b){return a.d<b.d?1:-1});
+  rxOutQ(kd,d);
 }
+// ══ ENVOI DES ✓ VERS L'APP RAPPORT ══
+// Le Plan dépose ses visites dans le document « rapport/fromPlan » (jamais dans les semaines du rapport).
+// C'est l'app Rapport qui ajoute elle-même la visite dans la bonne journée.
+var RXO_K='tv3_rxout',rxOut=ld(RXO_K)||{},rxOutT=null,rxOutBusy=false;
+var RXO_SEND={visited:1,revisit:1,patron:1,absent:1,closed:1};
+function rxOutQ(kd,d){try{
+  if(!kd||!d)return;var v=vis[kd]||{},c=cMap()[kd]||{};var send=!!RXO_SEND[v.status]&&v.visitDate===d;
+  rxOut[kd+'|'+d]={d:d,k:String(kd),n:c.salon||c.name||'',c:c.ort||'',a:send?(parseFloat(v.amount)||0):0,p:send?(v.products||''):'',st:send?v.status:'',nt:send?(v.note||''):'',del:!send,at:Date.now()};
+  svRaw(RXO_K,rxOut);clearTimeout(rxOutT);rxOutT=setTimeout(rxOutFlush,2000)}catch(e){}}
+function rxOutFlush(){
+  var keys=Object.keys(rxOut);if(!keys.length||rxOutBusy||!navigator.onLine)return;rxOutBusy=true;
+  var snap={};keys.forEach(function(k){snap[k]=rxOut[k]});var url=PH_FB+'fromPlan?key='+PH_KEY;
+  fetch(url,{cache:'no-store'}).then(function(r){if(r.status===404)return{};if(!r.ok)throw new Error('HTTP '+r.status);
+    return r.json().then(function(j){var t=j.fields&&j.fields.data&&j.fields.data.stringValue;return t?JSON.parse(t):{}})})
+  .then(function(M){var lim=new Date();lim.setDate(lim.getDate()-75);var ls=lim.toISOString().slice(0,10);
+    Object.keys(snap).forEach(function(k){if(!M[k]||(M[k].at||0)<snap[k].at)M[k]=snap[k]});
+    Object.keys(M).forEach(function(k){if(!M[k]||!M[k].d||M[k].d<ls)delete M[k]});
+    return fetch(url,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:{data:{stringValue:JSON.stringify(M)},updated:{integerValue:String(Date.now())}}})})
+      .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status)})})
+  .then(function(){Object.keys(snap).forEach(function(k){if(rxOut[k]&&rxOut[k].at===snap[k].at)delete rxOut[k]});svRaw(RXO_K,rxOut)})
+  .catch(function(){})
+  .then(function(){rxOutBusy=false;if(Object.keys(rxOut).length){clearTimeout(rxOutT);rxOutT=setTimeout(rxOutFlush,60000)}})}
+window.addEventListener('online',function(){setTimeout(rxOutFlush,1500)});
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')setTimeout(rxOutFlush,2500)});
+setTimeout(rxOutFlush,4000);
 function nextRdv(kd){
   var out=null;
   Object.keys(rdv).forEach(function(d){
@@ -2291,7 +2318,7 @@ function rxRun(force){
         if(dt<RX_FROM)return;
         (dy.visits||[]).forEach(function(v){if(!v||!(v.name||'').trim()||/r[ée]union/i.test(v.name))return;
           var sig=[dt,v.amount||'',v.cmd||'',v.next||'',v.promo||'',v.obs||''].join('|');var vid=v.id||(dt+v.name);
-          var key=(v.clientId||('n:'+rxN(v.name)))+'|'+rxCity(v.city),kd=rxmap[key];
+          var key=(v.clientId||('n:'+rxN(v.name)))+'|'+rxCity(v.city),kd=rxmap[key];if(v.plk&&cm[v.plk])kd=v.plk;
           if(rxseen[vid]&&rxseen[vid].s===sig&&kd)return;
           if(kd==='-'){rxseen[vid]={s:sig,k:'-'};return}
           if(!kd||!cm[kd]){kd=null;var rc=rcl[v.clientId];var cid=rc&&rc.crmId;
@@ -2311,7 +2338,7 @@ function rxRun(force){
 function rxSection(sb2){
   var bx=document.createElement('div');bx.style.cssText='border:1.5px solid #E4D3DB;background:#FBF6F8;border-radius:12px;padding:12px;margin-top:4px';
   var t=rxLast?new Date(rxLast):null;
-  bx.innerHTML='<div style="font-size:13px;font-weight:700;color:#6D2E46;text-align:center">📥 Visites de l\'app Rapport</div><div style="font-size:11px;color:#7A7382;text-align:center;margin:3px 0 10px">Ajoutées toutes seules (lecture seule, le rapport n\'est jamais modifié)'+(t?'<br>Dernière lecture : '+t.toLocaleDateString('fr-CH')+' à '+t.toLocaleTimeString('fr-CH',{hour:'2-digit',minute:'2-digit'}):'')+'</div>';
+  bx.innerHTML='<div style="font-size:13px;font-weight:700;color:#6D2E46;text-align:center">📥 Visites de l\'app Rapport</div><div style="font-size:11px;color:#7A7382;text-align:center;margin:3px 0 10px">Ajoutées toutes seules. Un ✓ Visité coché ici est aussi ajouté dans le rapport'+(t?'<br>Dernière lecture : '+t.toLocaleDateString('fr-CH')+' à '+t.toLocaleTimeString('fr-CH',{hour:'2-digit',minute:'2-digit'}):'')+'</div>';
   var b=document.createElement('button');b.className='btn-s';b.style.textAlign='center';b.style.width='100%';b.textContent='📥 Lire les rapports maintenant';
   b.onclick=function(){b.disabled=true;b.textContent='Lecture…';rxRun(true).then(function(n){showToast(n?'📥 '+n+' ajoutée(s)':'✓ Tout est déjà à jour','ok');render()})};bx.appendChild(b);
   if(rxPend.length){var cm=cMap();
