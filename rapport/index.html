@@ -76,6 +76,13 @@ h1.day{font-family:var(--display);font-weight:500;font-size:clamp(24px,5vw,34px)
 .amt{font-weight:800;font-variant-numeric:tabular-nums}
 .chip{display:inline-flex;align-items:center;font-size:11px;font-weight:800;letter-spacing:.04em;padding:3px 8px;border-radius:999px}
 .chip.CL{background:var(--cl-soft);color:var(--cl)} .chip.P{background:var(--p-soft);color:var(--p)} .chip.NCL{background:var(--ncl-soft);color:var(--ncl)}
+.mvrow{display:grid;grid-template-columns:30px 1fr auto;gap:10px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:10px 12px}
+.mvrow .t{font-weight:800;font-size:13px;width:30px;height:30px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center}
+.mvrow .n{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mvrow .meta{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mvb{display:flex;gap:6px;align-items:center}
+.mvb button,.mvb select{min-height:40px;min-width:40px;border:1px solid var(--line);background:var(--surface);border-radius:10px;font-weight:800;font-size:15px;padding:0 8px}
+.mvb select{font-size:13px;font-weight:700;color:var(--ink,inherit)}
 .add{width:100%;border:1.5px dashed color-mix(in srgb,var(--accent) 45%,var(--line));background:transparent;color:var(--accent);font-weight:800;border-radius:var(--r);padding:16px;font-size:15px}
 .empty{color:var(--muted);text-align:center;padding:28px 12px;border-radius:var(--r);background:var(--surface);border:1px solid var(--line)}
 .empty b{color:var(--ink);display:block;margin-bottom:4px}
@@ -378,7 +385,7 @@ async function pullNow(){
   if(wk!==wkKey()) return;
   if(w) S.week=w; if(c) S.clients=c; if(st) Object.assign(S.settings,st);
   if(JSON.stringify([S.week,S.clients,S.settings])!==before&&!V) render(); else showSync();
-  pushCrm();
+  pushCrm(); applyPlan();
 }
 function migrateLocal(){
   try{const p=pend();let n=0;
@@ -416,6 +423,60 @@ const wkKey=()=>'w'+S.start;
 function saveWeek(){save(wkKey(),S.week)}
 function saveClients(){save('clients',S.clients)}
 
+/* ---------- visites cochées ✓ dans le Plan de Tournée ----------
+   Le Plan dépose ses ✓ dans le document « rapport/fromPlan » (il n'écrit jamais dans les semaines).
+   Ici, le rapport ajoute lui-même la visite dans la bonne journée, puis l'enregistre comme d'habitude. */
+let planBusy=false;
+function visitSig(v){return JSON.stringify([v.name,v.city,v.type,v.cmd,v.amount,v.promo,v.next,v.obs,v.brands,v.staff,v.closed,v.pot,v.time])}
+function planDayIndex(start,d){const [y,m,a]=start.split('-').map(Number),[y2,m2,a2]=d.split('-').map(Number);return Math.round((Date.UTC(y2,m2-1,a2)-Date.UTC(y,m-1,a))/864e5)}
+function planFind(W,vid){if(!vid)return null;for(const day of W.days){const k=day.visits.findIndex(x=>x.id===vid);if(k>=0)return {day,k,v:day.visits[k]}}return null}
+function planClient(e){return S.clients.find(c=>cNum(c)&&cNum(c)===String(e.k))||S.clients.find(c=>norm(c.name)===norm(e.n)&&norm(c.city)===norm(e.c))}
+function planSame(v,e){const c=S.clients.find(x=>x.id===v.clientId);const n=String(v.num||cNum(c)||'').trim();
+  if(n&&n===String(e.k))return true; return !!e.n&&norm(v.name)===norm(e.n)&&(!e.c||!v.city||norm(v.city)===norm(e.c))}
+function planFields(e){const a=num(e.a);return {cmd:a>0?'Oui':'',amount:a>0?String(e.a):'',promo:e.p||'',next:e.st==='patron'?'Patron ABS':'',
+  obs:[e.st==='closed'?'Salon fermé':'',e.st==='absent'?'Absent':'',e.nt||''].filter(Boolean).join(' · ')}}
+function planNewVisit(e,date){
+  let c=planClient(e);
+  if(!c){c={id:uidGen(),name:(e.n||'Salon').trim(),city:(e.c||'').trim(),num:String(e.k)};if(/^\d{4,6}$/.test(String(e.k)))c.crmId='c_'+e.k;S.clients.push(c)}
+  if(!c.last||date>c.last)c.last=date;
+  return Object.assign({id:'pl'+uidGen(),time:'',city:c.city||e.c||'',name:c.name||e.n||'',type:/^P/.test(String(e.k))?'P':'CL',pot:c.pot||'',
+    brands:c.brands||'',staff:c.staff||'',closed:c.closed||'',clientId:c.id,num:cNum(c)||String(e.k),abs:(c.abs||[]).slice(),plk:String(e.k)},planFields(e));
+}
+function planForget(vid){const P=S.week&&S.week.plan;if(!P)return;for(const k in P){if(P[k]&&P[k].vid===vid)P[k].s='deleted'}}
+async function applyPlan(){
+  if(!FB_ON||planBusy||!S.week||!S.week.days||V||S.reorder) return; planBusy=true;
+  try{
+    const ctl=new AbortController(); const t=setTimeout(()=>ctl.abort(),6000);
+    let r; try{r=await fetch(FB.url+'/'+FB.col+'/fromPlan?key='+FB.key,{cache:'no-store',signal:ctl.signal})}finally{clearTimeout(t)}
+    if(!r||!r.ok) return;
+    const j=await r.json(); const raw=j.fields&&j.fields.data&&j.fields.data.stringValue; if(!raw) return;
+    const E=JSON.parse(raw); const W=S.week;
+    if(!W||W!==S.week||V||S.reorder) return;
+    const start=W.start||S.start; const P=Object.assign({},W.plan||{}); let ch=false,added=0,removed=0;
+    Object.keys(E).sort((a,b)=>(E[a].at||0)-(E[b].at||0)).forEach(key=>{const e=E[key];
+      if(!e||!e.d||!e.k) return; const i=planDayIndex(start,e.d); if(!(i>=0&&i<=4)) return;
+      const p=P[key]; if(p&&(p.at||0)>=(e.at||0)) return;
+      const f=planFind(W,p&&p.vid);
+      if(e.del){
+        if(p&&p.s==='added'&&f&&visitSig(f.v)===p.sig){f.day.visits.splice(f.k,1);markCrmDeleted(f.v.id);removed++}
+        P[key]=Object.assign({},p||{},{s:(p&&p.s==='deleted')?'deleted':'removed',at:e.at}); ch=true; return}
+      if(p&&(p.s==='deleted'||p.s==='dup')){P[key]=Object.assign({},p,{at:e.at});ch=true;return}
+      if(p&&p.s==='added'&&f){
+        if(visitSig(f.v)===p.sig){Object.assign(f.v,planFields(e));P[key]=Object.assign({},p,{at:e.at,sig:visitSig(f.v)})}
+        else P[key]=Object.assign({},p,{at:e.at});
+        ch=true; return}
+      const day=W.days[i]; const dup=day.visits.find(v=>planSame(v,e));
+      if(dup){P[key]={s:'dup',at:e.at,vid:dup.id};ch=true;return}
+      const v=planNewVisit(e,e.d); day.visits.push(v); P[key]={s:'added',at:e.at,vid:v.id,sig:visitSig(v)}; added++; ch=true;
+    });
+    if(ch&&W===S.week&&!V&&!S.reorder){
+      W.plan=P; saveWeek();
+      if(added||removed){saveClients();render();scheduleCrm();
+        toast(added?(added+' visite'+(added>1?'s':'')+' ajoutée'+(added>1?'s':'')+' depuis le Plan'):(removed+' visite'+(removed>1?'s':'')+' retirée'+(removed>1?'s':'')+' (décochée dans le Plan)'))}
+    }
+  }catch(e){}finally{planBusy=false}
+}
+
 /* ---------- boot ---------- */
 async function boot(){
   render();
@@ -448,8 +509,8 @@ async function connect(){
   }catch(e){}
 }
 async function shiftWeek(n){
-  const d=dateOf(n); S.start=iso(d); S.week=null; render();
-  S.week=(await load(wkKey()))||blankWeek(); render();
+  const d=dateOf(n); S.start=iso(d); S.week=null; S.reorder=false; render();
+  S.week=(await load(wkKey()))||blankWeek(); render(); applyPlan();
 }
 function setView(v){if(v==='mon'&&S.week)S.ym=ymOf(dateOf(S.day));if(v==='sea')seaWeeks=null;S.view=v;render();window.scrollTo({top:0})}
 
@@ -489,12 +550,24 @@ function render(){
     h+='<div class="empty"><b>Aucune visite ce jour</b>Ajoute ta première visite : choisis le salon, touche CL / P / NCL, le montant, et c\'est fait.'+
       (S.week.days.every(x=>!x.visits.length)?'<div class="row"><button class="btn" id="exBtn" onclick="loadExample()">Voir un exemple</button></div>':'')+'</div>';
   }
+  if(S.reorder){
+    d.visits.forEach((v,k)=>{
+      h+='<div class="mvrow" id="m_'+v.id+'"><span class="t">'+(k+1)+'</span>'+
+        '<span style="min-width:0"><div class="n">'+esc(v.name||'Sans nom')+'</div><div class="meta">'+esc([v.num?'N° '+v.num:'',v.city].filter(Boolean).join(' · '))+'</div></span>'+
+        '<span class="mvb"><button type="button" aria-label="Monter" onclick="moveV(\''+v.id+'\',-1)"'+(k===0?' disabled':'')+'>↑</button>'+
+        '<button type="button" aria-label="Descendre" onclick="moveV(\''+v.id+'\',1)"'+(k===d.visits.length-1?' disabled':'')+'>↓</button>'+
+        '<select aria-label="Changer de jour" onchange="moveDayV(\''+v.id+'\',this.value)">'+DAYN.map((n,i)=>'<option value="'+i+'"'+(i===S.day?' selected':'')+'>'+n.slice(0,3)+'</option>').join('')+'</select></span></div>';
+    });
+    h+='<button class="add" id="mvDone" onclick="toggleReorder()">✓ Terminé</button></div>';
+  }else{
   d.visits.forEach((v,k)=>{
     h+='<button class="visit" id="v_'+v.id+'" onclick="openVisit(\''+v.id+'\')"><span class="t">'+(k+1)+'</span>'+
-      '<span style="min-width:0"><div class="n">'+esc(v.name||'Sans nom')+'</div><div class="meta">'+esc([v.num?'N° '+v.num:'',v.time,v.city,v.brands,v.next].filter(Boolean).join(' · '))+'</div></span>'+
+      '<span style="min-width:0"><div class="n">'+esc(v.name||'Sans nom')+'</div><div class="meta">'+esc([v.num?'N° '+v.num:'',v.time,v.city,v.brands,v.next,v.plk?'du Plan':''].filter(Boolean).join(' · '))+'</div></span>'+
       '<span class="r">'+(v.type?'<span class="chip '+v.type+'">'+v.type+'</span>':'')+'<span class="amt">'+(num(v.amount)?chf(num(v.amount)):(v.cmd?v.cmd:''))+'</span></span></button>';
   });
-  h+='<button class="add" id="addV" onclick="openVisit()">+ Ajouter une visite</button></div>';
+  h+='<button class="add" id="addV" onclick="openVisit()">+ Ajouter une visite</button>'+
+    (d.visits.length?'<button class="btn" id="mvBtn" onclick="toggleReorder()" style="min-height:40px;font-size:14px">↕ Déplacer les visites</button>':'')+'</div>';
+  }
   h+='<div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn" id="pdfDayBtn" onclick="makePdf(\'day\',this)" style="min-height:36px;padding:6px 12px;font-size:13px">PDF de ce jour seul</button><button class="btn" id="saveWeekDays" onclick="saveDays(\'week\',this)" style="min-height:36px;padding:6px 12px;font-size:13px">Enregistrer chaque jour de la semaine</button></div>';
   h+='<section class="block"><p class="label">Journée</p><div class="card"><div class="grid">'+
      '<label class="f"><span>Kilomètres</span><input type="number" inputmode="decimal" id="km" value="'+esc(d.km)+'" oninput="setDay(\'km\',this.value)" placeholder="0"></label>';
@@ -509,6 +582,13 @@ function render(){
   main.innerHTML=h;
 }
 function pickDay(i){S.day=i;render();window.scrollTo({top:0})}
+/* ---------- déplacer les visites (ordre et jour) ---------- */
+function toggleReorder(){S.reorder=!S.reorder;render()}
+function moveV(id,dir){const L=S.week.days[S.day].visits;const i=L.findIndex(x=>x.id===id);const j=i+dir;
+  if(i<0||j<0||j>=L.length)return;const t=L[i];L[i]=L[j];L[j]=t;saveWeek();render()}
+function moveDayV(id,to){to=Number(to);if(to===S.day||!(to>=0&&to<5))return;
+  const src=S.week.days[S.day].visits;const i=src.findIndex(x=>x.id===id);if(i<0)return;
+  const v=src.splice(i,1)[0];S.week.days[to].visits.push(v);saveWeek();scheduleCrm();render();toast('Visite déplacée au '+DAYN[to].toLowerCase())}
 function setDay(k,v){S.week.days[S.day][k]=v;saveWeek();if(k==='km')return}
 function setFrais(k,v){const d=S.week.days[S.day];d.frais[k]=v;saveWeek();document.getElementById('frTot').textContent=chf(dayStats(d).fr)}
 function setSet(k,v){S.settings[k]=v;save('settings',S.settings)}
@@ -590,7 +670,7 @@ function saveVisit(){
   saveWeek(); saveClients(); closeSheet(); render(); toast('Visite enregistrée'); scheduleCrm();
 }
 function delVisit(){if(!V._del){V._del=true;drawSheet();return}
-  const d=S.week.days[S.day]; markCrmDeleted(V.id); d.visits=d.visits.filter(x=>x.id!==V.id); saveWeek(); closeSheet(); render(); toast('Visite supprimée')}
+  const d=S.week.days[S.day]; markCrmDeleted(V.id); planForget(V.id); d.visits=d.visits.filter(x=>x.id!==V.id); saveWeek(); closeSheet(); render(); toast('Visite supprimée')}
 function closeSheet(){document.getElementById('sheetHost').innerHTML='';V=null}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&V)closeSheet()});
 
@@ -643,7 +723,7 @@ function seaDraw(){
     '<span class="r">'+(v.type?'<span class="chip '+v.type+'">'+v.type+'</span>':'')+'<span class="amt">'+(num(v.amount)?chf(num(v.amount)):(v.cmd||''))+'</span></span></button>'}).join('')+'</div>'+
     (hits.length>150?'<p class="hint">+ '+(hits.length-150)+' autres : affine la recherche.</p>':'');
 }
-async function seaGo(start,i){S.start=start;S.day=i;S.week=null;S.view='rep';render();window.scrollTo({top:0});S.week=(await load(wkKey()))||blankWeek();render()}
+async function seaGo(start,i){S.start=start;S.day=i;S.week=null;S.view='rep';render();window.scrollTo({top:0});S.week=(await load(wkKey()))||blankWeek();render();applyPlan()}
 
 /* ---------- clients view ---------- */
 let cliQ='';
